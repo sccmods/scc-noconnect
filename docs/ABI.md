@@ -96,7 +96,7 @@ This adapter is implemented locally; neither project is a runtime dependency.
 `tests/run.bat` checks the native callback ABI and actual container bytes on disk,
 including original backups, cancellation, session isolation, unknown formats,
 read bounds, the narrow login name, save-prefix aliasing across renames, the
-first-use prefix choice, hidden matching prefixes and over-long names. A direct
+first-use prefix choice, reserved matching prefixes, free-id allocation and over-long names. A direct
 game launch with copied saves delivered the login callback and reached the main menu. A later rendered-window regression exposed the separate
 heartbeat failure; the corrected local tick was then verified against the rendered
 menu and subsequent in-level gameplay, with no lost-connection dialog. Native tests

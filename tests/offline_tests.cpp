@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <assert.h>
+#include <algorithm>
 #include <map>
 #include <string>
 #include <vector>
@@ -175,14 +176,25 @@ void ProfileChecks(const std::wstring& base) {
     assert(Snapshot(account) == before); // unchanged and no temporary file left
 
     // The selected profile wins when the login name matches another prefix: that
-    // prefix's saves are hidden from the game and never overwritten.
+    // prefix's saves retain reserved ids and can never be overwritten.
     assert(offline::Initialize(account.c_str(), "Other"));
     auto shadowed = Listed();
-    assert((shadowed.ids == std::vector<DWORD>{1, 2, 4})); // 3 and 5 are Other's own saves
+    assert((shadowed.ids == std::vector<DWORD>{1, 2, 3, 4, 5}));
+    assert(shadowed.names[2] == L"@SCC-Reserved-3" && shadowed.names[4] == L"@SCC-Reserved-5");
     assert(shadowed.names[0] == L"Other@profile.sav" && Payload(1) == progress);
     before = Snapshot(account);
-    assert(Save(3, L"Other@profile.sav", {1}));
-    assert(Snapshot(account) == before);
+    Open protectedWriter;
+    Api<void(__cdecl*)(void*,DWORD,void*,DWORD,DWORD,bool)>("MgOrbitdllGetSavegameWriter")(nullptr, 36, &protectedWriter, 2, 3, false);
+    Api<Pump>("MgOrbitdllUpdate")(nullptr);
+    assert(protectedWriter.result != 0 && !protectedWriter.handle && Snapshot(account) == before);
+    Done blockedDelete;
+    Api<void(__cdecl*)(void*,DWORD,void*,DWORD,DWORD)>("MgOrbitdllRemoveSavegame")(nullptr, 38, &blockedDelete, 2, 3);
+    Api<Pump>("MgOrbitdllUpdate")(nullptr);
+    assert(blockedDelete.count != 0 && Snapshot(account) == before);
+    DWORD next = 1;
+    while (std::find(shadowed.ids.begin(), shadowed.ids.end(), next) != shadowed.ids.end()) ++next;
+    assert(next == 6 && Save(next, L"Other@New slot.sav", slot));
+    assert(StoredName(Bytes(account + L"\\6.save")) == uuid + L"@New slot.sav");
     assert(Save(1, L"Other@profile.sav", progress) && StoredName(Bytes(account + L"\\1.save")) == uuid + L"@profile.sav");
     assert(Bytes(account + L"\\3.save") == disk.at(L"3.save"));
     Wipe(account); assert(RemoveDirectoryW((base + L"\\" + uuid).c_str()));
@@ -241,14 +253,19 @@ void ProfileChecks(const std::wstring& base) {
     assert((Listed().names == std::vector<std::wstring>{L"IIIIIIlIIlIIIl@profile.sav", L"Sam@Dummy text.sav"}));
     Wipe(owned); assert(RemoveDirectoryW((base + L"\\" + ownedId).c_str()));
 
-    // A stored name that would exceed the field under a longer login name is excluded.
+    // An unshowable name still reserves its id, and its data remains read-only.
     const auto local = MakeAccount(base, L"not-an-account");
     Put(local + L"\\1.save", Container(L"local@" + std::wstring(240, L'y'), slot, 0));
     Put(local + L"\\2.save", Container(L"local@profile.sav", profile, 0));
     const auto localDisk = Snapshot(local);
     assert(offline::Initialize(local.c_str(), "ABCDEFGHIJKLMNOPQRSTUVWX"));
     auto bounded = Listed();
-    assert((bounded.ids == std::vector<DWORD>{2}) && bounded.names[0] == L"ABCDEFGHIJKLMNOPQRSTUVWX@profile.sav");
+    assert((bounded.ids == std::vector<DWORD>{1, 2}));
+    assert(bounded.names[0] == L"@SCC-Reserved-1" && bounded.names[1] == L"ABCDEFGHIJKLMNOPQRSTUVWX@profile.sav");
+    Open tooLong;
+    Api<void(__cdecl*)(void*,DWORD,void*,DWORD,DWORD,bool)>("MgOrbitdllGetSavegameWriter")(nullptr, 37, &tooLong, 2, 1, false);
+    Api<Pump>("MgOrbitdllUpdate")(nullptr);
+    assert(tooLong.result != 0 && !tooLong.handle);
     assert(Snapshot(local) == localDisk);
     Wipe(local); assert(RemoveDirectoryW((base + L"\\not-an-account").c_str()));
 }

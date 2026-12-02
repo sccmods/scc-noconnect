@@ -88,8 +88,13 @@ bool HasPrefix(const wchar_t* name, const wchar_t* prefix) {
 }
 
 // A save of another stable prefix that would appear under the current login name.
-// It is hidden from the game and never overwritten while that name is in use.
+// Its id stays visible under an unmatchable name, and its data stays read-only.
 bool Foreign(const wchar_t* name) { return HasPrefix(name, g_wuser) && !HasPrefix(name, g_prefix.c_str()); }
+
+bool Reserved(const wchar_t* name) {
+    return Foreign(name) || (HasPrefix(name, g_prefix.c_str()) &&
+        wcslen(g_wuser) + wcslen(name) - g_prefix.size() >= 256);
+}
 
 // Keeps an existing profile's owner prefix. Without saves of the default prefix,
 // adopts the only existing login profile in this account directory; when several
@@ -136,7 +141,7 @@ bool Commit(Writer* writer) {
         wchar_t owner[256];
         memcpy(owner, old.data() + 40, sizeof(owner));
         owner[255] = 0;
-        if (Foreign(owner)) { scc::Log("refusing to overwrite a hidden save of another login"); return false; }
+        if (Reserved(owner)) { scc::Log("refusing to overwrite a reserved save"); return false; }
         std::copy_n(old.begin(), kHeader, bytes.begin());
         auto backup = path + L".noconnect-original";
         if (!CopyFileW(path.c_str(), backup.c_str(), TRUE) && GetLastError() != ERROR_FILE_EXISTS) return false;
@@ -201,11 +206,15 @@ void DeliverList(const Event& e) {
             memcpy(info->name, data.data() + 40, sizeof(info->name));
             info->name[255] = 0;
             // The game finds its saves by login name; show this profile's saves under it.
-            if (HasPrefix(info->name, g_prefix.c_str())) {
+            if (Reserved(info->name)) {
+                // Keep every occupied id in the list, so the game cannot allocate
+                // it for a new save. '@' cannot start a sanitized login name.
+                swprintf_s(info->name, L"@SCC-Reserved-%u", id);
+                scc::Log("save %u: reserved id (name cannot be shown under this login)", id);
+            } else if (HasPrefix(info->name, g_prefix.c_str())) {
                 const auto shown = g_wuser + std::wstring(info->name + g_prefix.size());
-                if (shown.size() >= _countof(info->name)) { scc::Log("save %u: name too long for the login name, excluded", id); continue; }
                 wcscpy_s(info->name, shown.c_str());
-            } else if (Foreign(info->name)) { scc::Log("save %u: another prefix matches the login name, hidden", id); continue; }
+            }
             list->slots.push_back(info.get());
             list->info.push_back(std::move(info));
         } while (list->info.size() < 128 && FindNextFileW(find, &item));
@@ -267,7 +276,10 @@ void __cdecl Read(Reader* reader, DWORD id, void* listener, DWORD offset, void* 
 }
 void __cdecl ReaderClose(Reader* reader) { delete reader; }
 void __cdecl GetWriter(void* session, DWORD id, void* listener, DWORD product, DWORD save, bool) {
-    if (product != kProduct) { Post(session, 5, listener, id, 1); return; }
+    wchar_t existing[256];
+    if (product != kProduct || (ReadName(Path(save), existing) && Reserved(existing))) {
+        Post(session, 5, listener, id, 1); return;
+    }
     auto writer = new Writer(); writer->id = save; writer->session = session;
     Post(session, 5, listener, id, 0, writer);
 }
@@ -302,7 +314,8 @@ void __cdecl Remove(void* session, DWORD id, void* listener, DWORD product, DWOR
     std::vector<BYTE> data;
     const auto path = Path(save);
     DWORD status = 1;
-    if (product == kProduct && ReadFileBytes(path, data)) {
+    wchar_t existing[256];
+    if (product == kProduct && ReadFileBytes(path, data) && ReadName(path, existing) && !Reserved(existing)) {
         wchar_t suffix[64]; swprintf_s(suffix, L".deleted-%u-%u", GetCurrentProcessId(), static_cast<unsigned>(InterlockedIncrement(&g_request)));
         status = MoveFileW(path.c_str(), (path + suffix).c_str()) ? 0 : 1;
     }
