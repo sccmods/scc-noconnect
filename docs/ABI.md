@@ -64,10 +64,12 @@ Selecting the prefix only reads metadata. Listing shows `<prefix>@` as
 `<display name>@`; `SaveGameWriterSetName` maps `<display name>@` back before the
 name is stored, so renaming never orphans saves or rewrites files. Other prefixes
 are passed through unchanged. When the display name equals another prefix in the
-directory, that prefix's saves are hidden from the game and refused on overwrite,
-so they cannot shadow the selected profile. A name longer than the 255-character
-field after mapping is refused (the writer fails and the file is kept), and a
-stored name that would not fit under the display name is left out of the list.
+directory, that prefix's saves are listed under reserved names that cannot match a
+login. Their ids remain visible, so the game can allocate a free id without
+reusing them; writes and deletes are refused. Names that cannot fit under the
+current display name receive the same protection. A new name longer than the
+255-character container field is refused; a committing close leaves the file
+unchanged.
 
 ## Saves
 
