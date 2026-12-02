@@ -1,0 +1,53 @@
+# ConvictionNoConnect UI text. UTF-8.
+
+en=SKIP UBISOFT CONNECT
+fr=IGNORER UBISOFT CONNECT
+it=SALTA UBISOFT CONNECT
+de=UBISOFT CONNECT ÜBERSPRINGEN
+es=OMITIR UBISOFT CONNECT
+nb=HOPP OVER UBISOFT CONNECT
+nl=UBISOFT CONNECT OVERSLAAN
+sv=HOPPA ÖVER UBISOFT CONNECT
+da=SPRING UBISOFT CONNECT OVER
+ru=ПРОПУСТИТЬ UBISOFT CONNECT
+uk=ПРОПУСТИТИ UBISOFT CONNECT
+zh=跳过 UBISOFT CONNECT
+
+en=Starts without Ubisoft Connect, using your existing local saves and profile username.
+fr=Démarre sans Ubisoft Connect, avec vos sauvegardes locales existantes et le nom du profil.
+it=Avvia senza Ubisoft Connect, usando i salvataggi locali esistenti e il nome del profilo.
+de=Startet ohne Ubisoft Connect mit deinen vorhandenen lokalen Spielständen und dem Profilnamen.
+es=Inicia sin Ubisoft Connect, usando tus partidas locales existentes y el nombre del perfil.
+nb=Starter uten Ubisoft Connect med eksisterende lokale lagringer og profilens brukernavn.
+nl=Start zonder Ubisoft Connect met je bestaande lokale saves en de gebruikersnaam van het profiel.
+sv=Startar utan Ubisoft Connect med dina befintliga lokala sparfiler och profilens användarnamn.
+da=Starter uden Ubisoft Connect med dine eksisterende lokale gemte spil og profilens brugernavn.
+ru=Запускает игру без Ubisoft Connect с существующими локальными сохранениями и именем пользователя профиля.
+uk=Запускає гру без Ubisoft Connect з наявними локальними збереженнями та ім'ям користувача профілю.
+zh=无需 Ubisoft Connect 启动，使用现有本地存档和配置中的用户名。
+
+en=ENABLED
+fr=ACTIVÉ
+it=ATTIVA
+de=AKTIVIERT
+es=ACTIVADO
+nb=AKTIVERT
+nl=INGESCHAKELD
+sv=AKTIVERAD
+da=AKTIVERET
+ru=ВКЛЮЧЕНО
+uk=УВІМКНЕНО
+zh=启用
+
+en=Skip the launcher on next start. Disable to use Ubisoft Connect and cloud sync normally.
+fr=Ignore le lanceur au prochain démarrage. Désactivez pour utiliser Ubisoft Connect et la synchronisation cloud normalement.
+it=Salta il launcher al prossimo avvio. Disattiva per usare normalmente Ubisoft Connect e la sincronizzazione cloud.
+de=Überspringt den Launcher beim nächsten Start. Deaktivieren, um Ubisoft Connect und die Cloud-Synchronisierung normal zu nutzen.
+es=Omite el lanzador en el próximo inicio. Desactiva para usar Ubisoft Connect y la sincronización en la nube normalmente.
+nb=Hopper over starteren neste gang. Slå av for å bruke Ubisoft Connect og skysynkronisering som vanlig.
+nl=Slaat de launcher bij de volgende start over. Schakel uit om Ubisoft Connect en cloudsynchronisatie normaal te gebruiken.
+sv=Hoppar över startprogrammet nästa gång. Stäng av för att använda Ubisoft Connect och molnsynkronisering som vanligt.
+da=Springer startprogrammet over næste gang. Slå fra for at bruge Ubisoft Connect og skysynkronisering normalt.
+ru=Пропускает лаунчер при следующем запуске. Отключите для обычного использования Ubisoft Connect и облачной синхронизации.
+uk=Пропускає лаунчер під час наступного запуску. Вимкніть для звичайного використання Ubisoft Connect і хмарної синхронізації.
+zh=下次启动时跳过启动器。禁用后恢复使用 Ubisoft Connect 和云同步。
