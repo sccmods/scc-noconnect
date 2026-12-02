@@ -1,6 +1,8 @@
 @echo off
 setlocal
-set "HUB=%~dp0..\..\modmanager"
+rem Works both under modmanager\mods\NoConnect and next to the manager checkout.
+for %%I in ("%~dp0..\..\..") do set "HUB=%%~fI"
+if not exist "%HUB%\common\msvc.bat" for %%I in ("%~dp0..\..\modmanager") do set "HUB=%%~fI"
 call "%HUB%\common\msvc.bat"
 if errorlevel 1 exit /b 1
 if not exist "%HUB%\out\obj\NoConnectTests" mkdir "%HUB%\out\obj\NoConnectTests"
