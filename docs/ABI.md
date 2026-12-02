@@ -71,6 +71,10 @@ current display name receive the same protection. A new name longer than the
 255-character container field is refused; a committing close leaves the file
 unchanged.
 
+The game separately keys video-option INI sections as `UserVideoOptions.<login>`.
+The save-prefix translation does not rename those sections; a new login name can
+select a different per-login video section.
+
 ## Saves
 
 The installed Conviction save container has 552 bytes of metadata: a DWORD of 548,

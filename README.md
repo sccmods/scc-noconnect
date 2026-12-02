@@ -49,3 +49,11 @@ From `../modmanager`, run `build.bat NoConnect`. The package is
 `out/release/ConvictionNoConnect.zip`. Run `../noconnect/tests/run.bat` for the native
 storage/ABI checks. The offline harness additionally checks loading and imports.
 Implementation details and interface references are in [docs/ABI.md](docs/ABI.md).
+
+Local validation on 2026-12-02 used the Ubisoft Connect game on a desktop and in
+Windows Sandbox. Friendly names appeared in the LAN lobby, and the existing copied
+saves stayed byte-identical through login and joining. Renaming to another saved
+profile's name still loaded the selected profile; real mission saving allocated a
+free slot without replacing the reserved save. Two players with the same display
+name also joined, loaded a mission and stayed connected during VM movement. Retail
+runtime behavior and different hardware remain untested.
