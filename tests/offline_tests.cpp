@@ -2,6 +2,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <assert.h>
+#include <map>
 #include <string>
 #include <vector>
 #include <stdio.h>
@@ -72,6 +73,160 @@ std::vector<BYTE> Bytes(const std::wstring& path) {
 }
 void Put(const std::wstring& path, const std::vector<BYTE>& b) { FILE* f = nullptr; _wfopen_s(&f, path.c_str(), L"wb"); assert(f); assert(fwrite(b.data(), 1, b.size(), f) == b.size()); fclose(f); }
 
+// Real-format container with a marker in the reserved metadata.
+std::vector<BYTE> Container(const std::wstring& name, std::vector<BYTE> payload, BYTE reserved) {
+    std::vector<BYTE> b(552, 0); DWORD header = 548;
+    memcpy(b.data(), &header, 4); b[20] = reserved;
+    assert(name.size() < 256); memcpy(b.data() + 40, name.c_str(), name.size() * 2);
+    b.insert(b.end(), payload.begin(), payload.end()); return b;
+}
+std::wstring StoredName(const std::vector<BYTE>& b) { return std::wstring(reinterpret_cast<const wchar_t*>(b.data() + 40)); }
+std::map<std::wstring, std::vector<BYTE>> Snapshot(const std::wstring& dir) {
+    std::map<std::wstring, std::vector<BYTE>> files; WIN32_FIND_DATAW item;
+    HANDLE find = FindFirstFileW((dir + L"\\*").c_str(), &item); assert(find != INVALID_HANDLE_VALUE);
+    do if (!(item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) files[item.cFileName] = Bytes(dir + L"\\" + item.cFileName);
+    while (FindNextFileW(find, &item));
+    FindClose(find); return files;
+}
+void Wipe(const std::wstring& dir) {
+    for (auto& file : Snapshot(dir)) assert(DeleteFileW((dir + L"\\" + file.first).c_str()));
+    assert(RemoveDirectoryW(dir.c_str()));
+}
+std::wstring MakeAccount(const std::wstring& base, const wchar_t* account) {
+    const auto dir = base + L"\\" + account; assert(CreateDirectoryW(dir.c_str(), nullptr));
+    assert(CreateDirectoryW((dir + L"\\1").c_str(), nullptr)); return dir + L"\\1";
+}
+
+// Metadata is copied out by List::Complete, so nothing refers to Info objects later.
+List Listed() {
+    List listed; Api<void(__cdecl*)(void*, DWORD, void*, DWORD)>("MgOrbitdllGetSavegameList")(nullptr, 30, &listed, 2);
+    Api<Pump>("MgOrbitdllUpdate")(nullptr); assert(listed.calls == 1); return listed;
+}
+Login LoggedIn() {
+    Login login; Api<void(__cdecl*)(void*, DWORD, void*)>("MgOrbitdllGetLoginDetails")(nullptr, 31, &login);
+    Api<Pump>("MgOrbitdllUpdate")(nullptr); assert(login.calls == 1); return login;
+}
+// Opens a writer, names it and commits one payload; returns SetName's result.
+bool Save(DWORD save, const wchar_t* name, const std::vector<BYTE>& payload) {
+    auto pump = Api<Pump>("MgOrbitdllUpdate");
+    Open writer; Api<void(__cdecl*)(void*,DWORD,void*,DWORD,DWORD,bool)>("MgOrbitdllGetSavegameWriter")(nullptr, 32, &writer, 2, save, false);
+    pump(nullptr); assert(writer.result == 0 && writer.handle);
+    const bool named = Api<bool(__cdecl*)(void*,const wchar_t*)>("MgOrbitdllSaveGameWriterSetName")(writer.handle, name);
+    Done written; Api<void(__cdecl*)(void*,DWORD,void*,const void*,DWORD)>("MgOrbitdllSaveGameWriterWrite")(writer.handle, 33, &written, payload.data(), static_cast<DWORD>(payload.size()));
+    pump(nullptr); assert(written.count == payload.size());
+    Api<void(__cdecl*)(void*,bool)>("MgOrbitdllSaveGameWriterClose")(writer.handle, true);
+    return named;
+}
+std::vector<BYTE> Payload(DWORD save) {
+    auto pump = Api<Pump>("MgOrbitdllUpdate");
+    Open reader; Api<void(__cdecl*)(void*,DWORD,void*,DWORD,DWORD)>("MgOrbitdllGetSavegameReader")(nullptr, 34, &reader, 2, save);
+    pump(nullptr); assert(reader.result == 0 && reader.handle);
+    std::vector<BYTE> bytes(4096); Done got;
+    Api<void(__cdecl*)(void*,DWORD,void*,DWORD,void*,DWORD)>("MgOrbitdllSaveGameReaderRead")(reader.handle, 35, &got, 0, bytes.data(), 4096);
+    pump(nullptr); bytes.resize(got.count);
+    Api<void(__cdecl*)(void*)>("MgOrbitdllSaveGameReaderClose")(reader.handle); return bytes;
+}
+
+// The narrow login name is the profile name the game shows and looks up as
+// <name>@profile.sav; the selected account's saves keep their stable on-disk prefix.
+void ProfileChecks(const std::wstring& base) {
+    assert(CreateDirectoryW(base.c_str(), nullptr));
+    const std::wstring uuid = L"0123abcd-4567-89ef-0123-456789abcdef";
+    const auto account = MakeAccount(base, uuid.c_str());
+    const std::vector<BYTE> profile = {0x50,0x52,0x4F,0x46,1,2,3}, slot = {9,8,7,6}, other = {0x0E,0x0F};
+    Put(account + L"\\1.save", Container(uuid + L"@profile.sav", profile, 0x71));
+    Put(account + L"\\2.save", Container(uuid + L"@Dummy text.sav", slot, 0x72));
+    Put(account + L"\\3.save", Container(L"Other@profile.sav", other, 0x73));
+    const auto disk = Snapshot(account);
+
+    assert(offline::Initialize(account.c_str(), "Sam"));
+    auto login = LoggedIn();
+    assert(login.identity == "Sam" && login.username == L"Sam");
+    auto first = Listed();
+    assert((first.ids == std::vector<DWORD>{1, 2, 3}));
+    assert((first.names == std::vector<std::wstring>{L"Sam@profile.sav", L"Sam@Dummy text.sav", L"Other@profile.sav"}));
+    assert(Snapshot(account) == disk); // initialization and listing never write
+
+    // A new name shows the same saves, byte for byte, without touching disk.
+    assert(offline::Initialize(account.c_str(), "Fisher"));
+    assert(LoggedIn().identity == "Fisher");
+    auto renamed = Listed();
+    assert(renamed.ids == first.ids && renamed.sizes == first.sizes);
+    assert((renamed.names == std::vector<std::wstring>{L"Fisher@profile.sav", L"Fisher@Dummy text.sav", L"Other@profile.sav"}));
+    assert(Payload(1) == profile && Payload(2) == slot && Snapshot(account) == disk);
+
+    // The writer stores the login name as the stable prefix.
+    const std::vector<BYTE> progress = {0x50,0x52,0x4F,0x46,4,5,6,7};
+    assert(Save(1, L"Fisher@profile.sav", progress));
+    auto saved = Bytes(account + L"\\1.save");
+    assert(StoredName(saved) == uuid + L"@profile.sav" && saved[20] == 0x71);
+    assert(!memcmp(saved.data() + 552, progress.data(), progress.size()));
+    assert(Bytes(account + L"\\1.save.noconnect-original") == disk.at(L"1.save"));
+    assert(Listed().names[0] == L"Fisher@profile.sav" && Payload(1) == progress);
+    assert(Save(4, L"Fisher@New slot.sav", slot) && StoredName(Bytes(account + L"\\4.save")) == uuid + L"@New slot.sav");
+    assert(Save(5, L"Other@Slot.sav", slot) && StoredName(Bytes(account + L"\\5.save")) == L"Other@Slot.sav");
+    assert(Bytes(account + L"\\3.save") == disk.at(L"3.save"));
+
+    // Names that would not fit after expansion are refused, not truncated.
+    std::wstring longName = L"Fisher@" + std::wstring(240, L'x') + L".sav";
+    assert(longName.size() < 256);
+    auto before = Snapshot(account);
+    assert(!Save(1, longName.c_str(), {1}));
+    assert(Snapshot(account) == before); // unchanged and no temporary file left
+
+    // The selected profile wins when the login name matches another prefix: that
+    // prefix's saves are hidden from the game and never overwritten.
+    assert(offline::Initialize(account.c_str(), "Other"));
+    auto shadowed = Listed();
+    assert((shadowed.ids == std::vector<DWORD>{1, 2, 4})); // 3 and 5 are Other's own saves
+    assert(shadowed.names[0] == L"Other@profile.sav" && Payload(1) == progress);
+    before = Snapshot(account);
+    assert(Save(3, L"Other@profile.sav", {1}));
+    assert(Snapshot(account) == before);
+    assert(Save(1, L"Other@profile.sav", progress) && StoredName(Bytes(account + L"\\1.save")) == uuid + L"@profile.sav");
+    assert(Bytes(account + L"\\3.save") == disk.at(L"3.save"));
+    Wipe(account); assert(RemoveDirectoryW((base + L"\\" + uuid).c_str()));
+
+    // First use without an account profile adopts the only existing login profile.
+    const std::wstring legacyId = L"1111aaaa-2222-bbbb-3333-cccc4444dddd";
+    const auto legacy = MakeAccount(base, legacyId.c_str());
+    Put(legacy + L"\\1.save", Container(L"IIIIIIlIIlIIIl@profile.sav", profile, 0x74));
+    Put(legacy + L"\\2.save", Container(L"IIIIIIlIIlIIIl@Dummy text.sav", slot, 0x75));
+    Put(legacy + L"\\2.save.noconnect-original", Container(L"Stale@profile.sav", slot, 0)); // not a save
+    const auto legacyDisk = Snapshot(legacy);
+    assert(offline::Initialize(legacy.c_str(), "Sam"));
+    assert((Listed().names == std::vector<std::wstring>{L"Sam@profile.sav", L"Sam@Dummy text.sav"}));
+    assert(Snapshot(legacy) == legacyDisk);
+    assert(Save(1, L"Sam@profile.sav", progress) && StoredName(Bytes(legacy + L"\\1.save")) == L"IIIIIIlIIlIIIl@profile.sav");
+    Wipe(legacy); assert(RemoveDirectoryW((base + L"\\" + legacyId).c_str()));
+
+    // Several login profiles: none is guessed, and new saves use the account prefix.
+    const std::wstring sharedId = L"5555eeee-6666-ffff-7777-000088889999";
+    const auto shared = MakeAccount(base, sharedId.c_str());
+    Put(shared + L"\\1.save", Container(L"First@profile.sav", profile, 0x76));
+    Put(shared + L"\\2.save", Container(L"Second@profile.sav", profile, 0x77));
+    const auto sharedDisk = Snapshot(shared);
+    assert(offline::Initialize(shared.c_str(), "Sam"));
+    assert((Listed().names == std::vector<std::wstring>{L"First@profile.sav", L"Second@profile.sav"}));
+    assert(Save(3, L"Sam@profile.sav", profile) && StoredName(Bytes(shared + L"\\3.save")) == sharedId + L"@profile.sav");
+    for (auto& file : sharedDisk) assert(Bytes(shared + L"\\" + file.first) == file.second);
+    // That profile is now preferred over the others on the next start.
+    assert(offline::Initialize(shared.c_str(), "Fisher"));
+    assert((Listed().names == std::vector<std::wstring>{L"First@profile.sav", L"Second@profile.sav", L"Fisher@profile.sav"}));
+    Wipe(shared); assert(RemoveDirectoryW((base + L"\\" + sharedId).c_str()));
+
+    // A stored name that would exceed the field under a longer login name is excluded.
+    const auto local = MakeAccount(base, L"not-an-account");
+    Put(local + L"\\1.save", Container(L"local@" + std::wstring(240, L'y'), slot, 0));
+    Put(local + L"\\2.save", Container(L"local@profile.sav", profile, 0));
+    const auto localDisk = Snapshot(local);
+    assert(offline::Initialize(local.c_str(), "ABCDEFGHIJKLMNOPQRSTUVWX"));
+    auto bounded = Listed();
+    assert((bounded.ids == std::vector<DWORD>{2}) && bounded.names[0] == L"ABCDEFGHIJKLMNOPQRSTUVWX@profile.sav");
+    assert(Snapshot(local) == localDisk);
+    Wipe(local); assert(RemoveDirectoryW((base + L"\\not-an-account").c_str()));
+}
+
 int wmain() {
     ConnectionChecks();
     wchar_t temp[MAX_PATH], folder[MAX_PATH]; GetTempPathW(MAX_PATH, temp);
@@ -82,7 +237,7 @@ int wmain() {
     auto pump = Api<Pump>("MgOrbitdllUpdate");
     auto getLogin = Api<void(__cdecl*)(void*, DWORD, void*)>("MgOrbitdllGetLoginDetails");
     Login login; getLogin(nullptr, 1, &login); assert(login.calls == 0); pump(nullptr);
-    assert(login.calls == 1 && login.username == L"SamBad Fisher");
+    assert(login.calls == 1 && login.identity == "SamBad Fisher" && login.username == L"SamBad Fisher");
     auto session = Api<void*(__cdecl*)()>("MgOrbitdllGetSession");
     void* other = session(); Login isolated; getLogin(other, 20, &isolated);
     pump(nullptr); assert(isolated.calls == 0); pump(other); assert(isolated.calls == 1);
@@ -135,5 +290,7 @@ int wmain() {
     // All disk mutations remain in this one test directory.
     DeleteFileW((root + L"\\1.save").c_str()); DeleteFileW((root + L"\\3.save").c_str());
     DeleteFileW((root + L"\\1.save.noconnect-original").c_str()); assert(RemoveDirectoryW(root.c_str()));
-    puts("PASS: connection guards (native execution, validation and restore), async callback ABI, launcher skip, usernames, save IO and backup");
+    ProfileChecks(root + L"-profiles");
+    assert(RemoveDirectoryW((root + L"-profiles").c_str()));
+    puts("PASS: connection guards (native execution, validation and restore), async callback ABI, launcher skip, usernames, save IO and backup, login-name save aliases");
 }

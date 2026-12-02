@@ -14,8 +14,12 @@ namespace offline {
 namespace {
 constexpr DWORD kProduct = 2, kHeader = 552, kLimit = 64 * 1024 * 1024;
 std::wstring g_dir;
-char g_user[25] = "Player", g_identity[128] = "local";
+char g_user[25] = "Player";
 wchar_t g_wuser[25] = L"Player";
+// Owner prefix of this profile's save names on disk. It stays stable when the
+// login name changes; the login name is shown in its place (DeliverList/SetName).
+std::wstring g_prefix = L"local";
+constexpr wchar_t kProfile[] = L"@profile.sav";
 LONG g_request = 0;
 LONG g_session = 0;
 SRWLOCK g_lock = SRWLOCK_INIT;
@@ -51,12 +55,88 @@ bool ReadFileBytes(const std::wstring& path, std::vector<BYTE>& bytes) {
     return ok;
 }
 
+bool SaveId(const WIN32_FIND_DATAW& item, DWORD& id) {
+    if (item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return false;
+    wchar_t* end;
+    const unsigned long value = wcstoul(item.cFileName, &end, 10);
+    if (end == item.cFileName || _wcsicmp(end, L".save")) return false;
+    id = value;
+    return true;
+}
+
+// Reads only the metadata of a valid container.
+bool ReadName(const std::wstring& path, wchar_t (&name)[256]) {
+    HANDLE file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size;
+    BYTE head[kHeader];
+    DWORD got = 0, header = 0;
+    const bool ok = GetFileSizeEx(file, &size) && size.QuadPart >= kHeader && size.QuadPart <= kLimit &&
+        ReadFile(file, head, kHeader, &got, nullptr) && got == kHeader;
+    CloseHandle(file);
+    if (ok) memcpy(&header, head, sizeof(header));
+    if (!ok || header != kHeader - 4) return false;
+    memcpy(name, head + 40, sizeof(name));
+    name[255] = 0;
+    return true;
+}
+
+// "<prefix>@...", compared case-insensitively like account and file names.
+bool HasPrefix(const wchar_t* name, const wchar_t* prefix) {
+    const size_t n = wcslen(prefix);
+    return n && !_wcsnicmp(name, prefix, n) && name[n] == L'@';
+}
+
+// A save of another stable prefix that would appear under the current login name.
+// It is hidden from the game and never overwritten while that name is in use.
+bool Foreign(const wchar_t* name) { return HasPrefix(name, g_wuser) && !HasPrefix(name, g_prefix.c_str()); }
+
+// Keeps an existing profile's owner prefix. Without saves of the default prefix,
+// adopts the only existing login profile in this account directory; when several
+// exist, it does not guess. Only reads metadata.
+std::wstring ChoosePrefix(const std::wstring& fallback) {
+    std::vector<std::wstring> profiles;
+    bool owned = false;
+    WIN32_FIND_DATAW item;
+    HANDLE find = FindFirstFileW((g_dir + L"\\*.save").c_str(), &item);
+    if (find != INVALID_HANDLE_VALUE) {
+        do {
+            DWORD id;
+            wchar_t name[256];
+            if (!SaveId(item, id) || !ReadName(Path(id), name)) continue;
+            owned = owned || HasPrefix(name, fallback.c_str());
+            const size_t length = wcslen(name), suffix = wcslen(kProfile);
+            if (length <= suffix || _wcsicmp(name + length - suffix, kProfile)) continue;
+            std::wstring prefix(name, length - suffix);
+            if (!_wcsicmp(prefix.c_str(), fallback.c_str())) {
+                FindClose(find);
+                scc::Log("save prefix: existing account profile");
+                return prefix; // on-disk spelling
+            }
+            if (std::none_of(profiles.begin(), profiles.end(), [&](const std::wstring& p) { return !_wcsicmp(p.c_str(), prefix.c_str()); }))
+                profiles.push_back(std::move(prefix));
+        } while (FindNextFileW(find, &item));
+        FindClose(find);
+    }
+    if (!owned && profiles.size() == 1) {
+        scc::Log("save prefix: the only existing login profile");
+        return profiles[0];
+    }
+    scc::Log(owned ? "save prefix: account default (existing saves)" : profiles.empty() ?
+        "save prefix: account default (no profile)" : "save prefix: account default (several login profiles; none adopted)");
+    return fallback;
+}
+
 bool Commit(Writer* writer) {
     const auto path = Path(writer->id);
     std::vector<BYTE> bytes(kHeader, 0);
     if (GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES) {
         std::vector<BYTE> old;
         if (!ReadFileBytes(path, old)) { scc::Log("refusing to overwrite an unknown save container"); return false; }
+        wchar_t owner[256];
+        memcpy(owner, old.data() + 40, sizeof(owner));
+        owner[255] = 0;
+        if (Foreign(owner)) { scc::Log("refusing to overwrite a hidden save of another login"); return false; }
         std::copy_n(old.begin(), kHeader, bytes.begin());
         auto backup = path + L".noconnect-original";
         if (!CopyFileW(path.c_str(), backup.c_str(), TRUE) && GetLastError() != ERROR_FILE_EXISTS) return false;
@@ -111,17 +191,21 @@ void DeliverList(const Event& e) {
     HANDLE find = FindFirstFileW((g_dir + L"\\*.save").c_str(), &item);
     if (find != INVALID_HANDLE_VALUE) {
         do {
-            if (item.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-            wchar_t* end;
-            unsigned long id = wcstoul(item.cFileName, &end, 10);
-            if (end == item.cFileName || _wcsicmp(end, L".save") || e.result != kProduct) continue;
+            DWORD id;
+            if (!SaveId(item, id) || e.result != kProduct) continue;
             std::vector<BYTE> data;
-            if (!ReadFileBytes(Path(id), data)) { scc::Log("save %lu: unknown container, excluded", id); continue; }
+            if (!ReadFileBytes(Path(id), data)) { scc::Log("save %u: unknown container, excluded", id); continue; }
             auto info = std::make_unique<Info>();
             info->id = id;
             info->size = static_cast<DWORD>(data.size() - kHeader);
             memcpy(info->name, data.data() + 40, sizeof(info->name));
             info->name[255] = 0;
+            // The game finds its saves by login name; show this profile's saves under it.
+            if (HasPrefix(info->name, g_prefix.c_str())) {
+                const auto shown = g_wuser + std::wstring(info->name + g_prefix.size());
+                if (shown.size() >= _countof(info->name)) { scc::Log("save %u: name too long for the login name, excluded", id); continue; }
+                wcscpy_s(info->name, shown.c_str());
+            } else if (Foreign(info->name)) { scc::Log("save %u: another prefix matches the login name, hidden", id); continue; }
             list->slots.push_back(info.get());
             list->info.push_back(std::move(info));
         } while (list->info.size() < 128 && FindNextFileW(find, &item));
@@ -146,7 +230,9 @@ bool __cdecl Update(void* session) {
         ReleaseSRWLockExclusive(&g_lock);
         switch (e.kind) {
         case 1:
-            Notify(e.listener, e.id, static_cast<const char*>(g_identity), static_cast<const wchar_t*>(g_wuser), "");
+            // Narrow: login name, shown by the LAN UI and used for <name>@profile.sav.
+            // Wide: online sign-in material, which no local path needs.
+            Notify(e.listener, e.id, static_cast<const char*>(g_user), static_cast<const wchar_t*>(g_wuser), "");
             scc::Log("local profile callback delivered");
             break;
         case 2:
@@ -187,7 +273,17 @@ void __cdecl GetWriter(void* session, DWORD id, void* listener, DWORD product, D
 }
 bool __cdecl SetName(Writer* writer, const wchar_t* name) {
     if (!writer || !name) return false;
-    wcsncpy_s(writer->name, name, _TRUNCATE); return true;
+    // Login-named saves are stored under the stable prefix, so renames never orphan them.
+    std::wstring stored = name;
+    if (HasPrefix(name, g_wuser)) stored = g_prefix + (name + wcslen(g_wuser));
+    if (stored.size() >= _countof(writer->name)) {
+        writer->failed = true; // a committed close keeps the existing file
+        scc::Log("refusing a save name longer than the container field");
+        return false;
+    }
+    memset(writer->name, 0, sizeof(writer->name));
+    wcscpy_s(writer->name, stored.c_str());
+    return true;
 }
 void __cdecl Write(Writer* writer, DWORD id, void* listener, const void* buffer, DWORD count) {
     DWORD wrote = 0;
@@ -234,11 +330,10 @@ bool Initialize(const wchar_t* directory, const char* username) {
     g_user[n] = 0;
     if (!n) strcpy_s(g_user, "Player");
     MultiByteToWideChar(CP_UTF8, 0, g_user, -1, g_wuser, 25);
-    // Identity follows the existing save account, never the editable display name.
+    // The save prefix follows the existing save account, never the editable login name.
     const auto parent = g_dir.substr(0, g_dir.find_last_of(L"\\/"));
     const auto account = parent.substr(parent.find_last_of(L"\\/") + 1);
-    strcpy_s(g_identity, "local");
-    if (account.size() == 36) WideCharToMultiByte(CP_UTF8, 0, account.c_str(), -1, g_identity, 128, nullptr, nullptr);
+    g_prefix = ChoosePrefix(account.size() == 36 ? account : L"local");
     scc::Log("local profile/save adapter ready");
     return true;
 }
