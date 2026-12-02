@@ -32,7 +32,11 @@ constant at the launcher call alone cannot supply those listeners with a profile
 
 The Windows executable calls the API using cdecl. Listener slot zero is thiscall:
 the listener is in ECX and its method pops its arguments. Login completion takes
-request ID, narrow account identity, UTF-16 display name, and a narrow token.
+request ID, a narrow login name, a UTF-16 string, and a narrow token. The game shows
+the narrow login name in the LAN UI and looks up its profile as
+`<name>@profile.sav`, so the adapter sends the sanitized display name there. The
+wide string is online sign-in material that no local path uses; it carries the same
+name, and the token is empty.
 Save-list completion takes request ID, an array of save-info pointers, and count.
 Reader/writer creation takes request ID, status, and an opaque object. Read/write
 completion takes request ID and byte count.
@@ -45,7 +49,25 @@ ASCII and never select an account or save directory.
 The profile name comes from the manager's sanitized `SCC_PLAYER_NAME`. The save
 directory comes from its discovered/configured `SCC_NOCONNECT_SAVE_DIR`. A standalone
 launch discovers the existing Ubisoft account save directory from the registry.
-The existing account-directory UUID is retained as the local identity.
+
+## Save-name prefix
+
+Save names begin with the owning login, such as `<owner>@profile.sav`. The adapter
+keeps a stable owner prefix on disk, independent of the display name:
+
+- the account-directory UUID (`local` outside an account directory) when a save
+  with that prefix exists;
+- otherwise the only existing `<prefix>@profile.sav` in the directory (the
+  previous Ubisoft login); with several, it does not guess and keeps the UUID.
+
+Selecting the prefix only reads metadata. Listing shows `<prefix>@` as
+`<display name>@`; `SaveGameWriterSetName` maps `<display name>@` back before the
+name is stored, so renaming never orphans saves or rewrites files. Other prefixes
+are passed through unchanged. When the display name equals another prefix in the
+directory, that prefix's saves are hidden from the game and refused on overwrite,
+so they cannot shadow the selected profile. A name longer than the 255-character
+field after mapping is refused (the writer fails and the file is kept), and a
+stored name that would not fit under the display name is left out of the list.
 
 ## Saves
 
@@ -72,9 +94,10 @@ and [dcompile's Orbit adapter](https://github.com/rithulkamesh/dcompile/blob/mai
 This adapter is implemented locally; neither project is a runtime dependency.
 
 `tests/run.bat` checks the native callback ABI and actual container bytes on disk,
-including original backups, cancellation, session isolation, unknown formats, and
-read bounds. A direct game launch with copied saves delivered the login callback
-and reached the main menu. A later rendered-window regression exposed the separate
+including original backups, cancellation, session isolation, unknown formats,
+read bounds, the narrow login name, save-prefix aliasing across renames, the
+first-use prefix choice, hidden matching prefixes and over-long names. A direct
+game launch with copied saves delivered the login callback and reached the main menu. A later rendered-window regression exposed the separate
 heartbeat failure; the corrected local tick was then verified against the rendered
 menu and subsequent in-level gameplay, with no lost-connection dialog. Native tests
 execute the closure-check instructions against a closed-pipe mock before patching,

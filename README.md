@@ -19,8 +19,11 @@ disable it when you want the normal client path.
 
 Existing save locations and container format are retained. Before replacing a
 save, its original is kept as `<id>.save.noconnect-original`. Writes are flushed
-and atomically replaced; unknown containers are never overwritten. Display names
-do not select a save folder or change the existing save account identity.
+and atomically replaced; unknown containers are never overwritten. The username is
+the profile name shown in LAN lobbies. Changing it keeps the same saves: they stay
+stored under the account's existing prefix (or the only previous Ubisoft login
+profile in that folder) and are shown under the current name. The username never
+selects a save folder.
 
 For a manual install, put `ConvictionNoConnect.asi`, `.ini` and `.lang` in
 `src/system/scripts`, then launch the executable directly. `Launch-Direct.cmd`
@@ -34,7 +37,8 @@ the main menu. The rendered menu and subsequent in-level gameplay were checked
 without the false lost-connection dialog; the game also read and wrote saves in
 the copied test directory. The save-adapter tests cover native callback ABI, asynchronous
 completion, session isolation, save listing, read/write, backup, cancellation,
-and unknown-format protection. The manager suite passes 97 tests (2 ignored).
+unknown-format protection, and keeping saves across username changes. The
+manager suite passes 97 tests (2 ignored).
 Connection tests execute the closed-pipe checks in native code with the patch on
 and off, and verify instruction validation, rollback paths and status flags.
 Save writes are tested in a temporary directory, not against the user's live saves.
