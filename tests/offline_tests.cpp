@@ -215,6 +215,32 @@ void ProfileChecks(const std::wstring& base) {
     assert((Listed().names == std::vector<std::wstring>{L"First@profile.sav", L"Second@profile.sav", L"Fisher@profile.sav"}));
     Wipe(shared); assert(RemoveDirectoryW((base + L"\\" + sharedId).c_str()));
 
+    // The copied test-game mix: a Ubisoft login profile beside saves of an earlier
+    // local profile. Outside an account directory "local" is selected; in an account
+    // directory the two profiles are ambiguous, so neither is adopted.
+    for (const wchar_t* folder : {L"copied-game", L"9999aaaa-8888-bbbb-7777-cccc6666dddd"}) {
+        const auto mixed = MakeAccount(base, folder);
+        Put(mixed + L"\\1.save", Container(L"IIIIIIlIIlIIIl@profile.sav", profile, 0));
+        Put(mixed + L"\\2.save", Container(L"local@profile.sav", profile, 0));
+        Put(mixed + L"\\3.save", Container(L"local@Dummy text.sav", slot, 0));
+        const auto mixedDisk = Snapshot(mixed);
+        assert(offline::Initialize(mixed.c_str(), "Sam"));
+        const auto names = Listed().names;
+        if (wcslen(folder) == 36) assert((names == std::vector<std::wstring>{L"IIIIIIlIIlIIIl@profile.sav", L"local@profile.sav", L"local@Dummy text.sav"}));
+        else assert((names == std::vector<std::wstring>{L"IIIIIIlIIlIIIl@profile.sav", L"Sam@profile.sav", L"Sam@Dummy text.sav"}));
+        assert(Snapshot(mixed) == mixedDisk);
+        Wipe(mixed); assert(RemoveDirectoryW((base + L"\\" + folder).c_str()));
+    }
+
+    // Any save of the account prefix keeps it, even without its profile.
+    const std::wstring ownedId = L"aaaa1111-bbbb-2222-cccc-3333dddd4444";
+    const auto owned = MakeAccount(base, ownedId.c_str());
+    Put(owned + L"\\1.save", Container(L"IIIIIIlIIlIIIl@profile.sav", profile, 0));
+    Put(owned + L"\\2.save", Container(ownedId + L"@Dummy text.sav", slot, 0));
+    assert(offline::Initialize(owned.c_str(), "Sam"));
+    assert((Listed().names == std::vector<std::wstring>{L"IIIIIIlIIlIIIl@profile.sav", L"Sam@Dummy text.sav"}));
+    Wipe(owned); assert(RemoveDirectoryW((base + L"\\" + ownedId).c_str()));
+
     // A stored name that would exceed the field under a longer login name is excluded.
     const auto local = MakeAccount(base, L"not-an-account");
     Put(local + L"\\1.save", Container(L"local@" + std::wstring(240, L'y'), slot, 0));
