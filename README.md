@@ -6,8 +6,8 @@ username selected in the manager's mod profile. Supports the Ubisoft Connect
 
 ## Use
 
-Run `../modmanager/out/SCCModManager.exe`. **SKIP UBISOFT CONNECT** is installed
-and enabled. Its checkbox controls the ASI and the `Enabled` setting together.
+In SCC Mod Manager, install **SKIP UBISOFT CONNECT** from **+** and tick it. Its
+checkbox controls the ASI and the `Enabled` setting together.
 
 - On: Play starts the game directly. Local login/save callbacks replace the
   launcher connection, so startup can finish normally.
